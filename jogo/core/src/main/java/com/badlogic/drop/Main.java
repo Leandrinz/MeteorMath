@@ -1,7 +1,11 @@
 package com.badlogic.drop;
 
 import com.badlogic.drop.screen.GameScreen;
+import com.badlogic.drop.screen.LoginScreen;
+import com.badlogic.drop.screen.MenuScreen;
+import com.badlogic.drop.screen.RankScreen;
 import com.badlogic.drop.screen.TipoTela;
+import com.badlogic.drop.usuario.Usuario;
 import com.badlogic.gdx.Game;
 import com.badlogic.gdx.Screen;
 import com.badlogic.gdx.graphics.Texture;
@@ -13,6 +17,9 @@ public class Main extends Game {
     public SpriteBatch batch;
     public BitmapFont font;
 
+    /** Usuário logado no momento (null enquanto ninguém estiver logado). */
+    public Usuario usuarioAtual;
+
     private TipoTela telaPedida = null;
 
     @Override
@@ -20,12 +27,10 @@ public class Main extends Game {
         batch = new SpriteBatch();
 
         font = new BitmapFont();
-        // Filtro linear deixa o texto pequeno mais nítido (menos "borrado/embolado")
         font.getRegion().getTexture().setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
-        // Impede que a fonte arredonde posições para inteiros (o que quebra com escala pequena)
         font.setUseIntegerPositions(false);
 
-        trocarTela(TipoTela.JOGO);   // por enquanto só existe o jogo
+        trocarTela(TipoTela.LOGIN);   // o jogo começa na tela de login
     }
 
     /** As telas chamam isto para PEDIR a troca de tela. */
@@ -46,10 +51,18 @@ public class Main extends Game {
         Screen antiga = getScreen();
 
         switch (tipo) {
+            case LOGIN:
+                setScreen(new LoginScreen(this));
+                break;
+            case MENU:
+                setScreen(new MenuScreen(this));
+                break;
             case JOGO:
                 setScreen(new GameScreen(this));
                 break;
-            // Quando criar as outras telas, acrescente um case para cada uma
+            case RANK:
+                setScreen(new RankScreen(this));
+                break;
         }
 
         if (antiga != null) antiga.dispose();

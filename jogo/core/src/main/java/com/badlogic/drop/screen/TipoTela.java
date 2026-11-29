@@ -1,5 +1,5 @@
 package com.badlogic.drop.screen;
 
 public enum TipoTela {
-    JOGO
+    LOGIN, MENU, JOGO, RANK
 }
