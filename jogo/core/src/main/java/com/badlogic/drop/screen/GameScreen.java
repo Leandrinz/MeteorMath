@@ -6,6 +6,8 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.InputAdapter;
 import com.badlogic.gdx.Screen;
+import com.badlogic.gdx.audio.Music;
+import com.badlogic.gdx.audio.Sound;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
@@ -13,6 +15,7 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.Sprite;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
@@ -39,6 +42,25 @@ public class GameScreen implements Screen {
     private static final float METEORO_INTERVALO = 2.4f;    // segundos entre cada meteoro
     private static final float METEORO_ESPACO_MINIMO = 0.5f; // folga mínima entre meteoros
     private static final int TENTATIVAS_POSICAO = 10;        // tentativas de achar um lugar livre
+
+    // Explosão (sprite sheet: explosao.png, frames lado a lado numa única linha)
+    private static final int EXPLOSAO_FRAMES = 8;            // quantos frames tem a imagem
+    private static final float EXPLOSAO_DURACAO_FRAME = 0.06f; // segundos por frame (menor = mais rápido)
+    private static final float EXPLOSAO_TAMANHO = 6f;        // tamanho no mundo (meteoro tem 4)
+
+    // Raio (sai do foguete e vai até o meteoro que será destruído)
+    private static final float RAIO_VIAGEM = 0.08f;          // segundos para o raio "esticar" até o meteoro
+    private static final float RAIO_DURACAO = 0.20f;         // segundos até o raio sumir por completo
+    private static final float RAIO_ESPESSURA_NUCLEO = 0.12f; // linha branca do meio
+    private static final float RAIO_ESPESSURA_BRILHO = 0.45f; // brilho colorido em volta
+    private static final float RAIO_ORIGEM_Y = FOGUETE_ALTURA - 0.4f; // altura da "ponta" do foguete
+    private static final float EXPLOSAO_ATRASO = RAIO_VIAGEM; // explosão começa quando o raio chega
+
+    // Áudio (coloque os arquivos na pasta assets; se não existirem, o jogo roda sem som)
+    private static final String ARQUIVO_MUSICA = "musica_fundo.mp3";
+    private static final String ARQUIVO_SOM_EXPLOSAO = "som_explosao.mp3";
+    private static final float VOLUME_MUSICA = 0.4f;
+    private static final float VOLUME_EXPLOSAO = 0.8f;
 
     // Regras
     private static final int VIDA_INICIAL = 3;
@@ -76,6 +98,34 @@ public class GameScreen implements Screen {
         }
     }
 
+    /** Uma explosão em andamento: posição do centro e há quanto tempo está rodando. */
+    private static class Explosao {
+        final float centroX;
+        final float centroY;
+        float tempo;               // começa negativo: é o atraso até o raio chegar
+        boolean tocouSom = false;
+
+        Explosao(float centroX, float centroY, float atraso) {
+            this.centroX = centroX;
+            this.centroY = centroY;
+            this.tempo = -atraso;
+        }
+    }
+
+    /** Um raio do foguete até o ponto onde o meteoro estava. */
+    private static class Raio {
+        final float origemX, origemY;
+        final float destinoX, destinoY;
+        float tempo = 0f;
+
+        Raio(float origemX, float origemY, float destinoX, float destinoY) {
+            this.origemX = origemX;
+            this.origemY = origemY;
+            this.destinoX = destinoX;
+            this.destinoY = destinoY;
+        }
+    }
+
     private enum Estado { JOGANDO, PAUSADO, GAME_OVER }
 
     // ------------------------------------------------------------------
@@ -92,7 +142,18 @@ public class GameScreen implements Screen {
     private Texture backgroundTexture;
     private Texture fogueteTexture;
     private Texture meteoroTexture;
+    private Texture explosaoTexture;
     private Texture pixelBranco; // 1x1 branco, usado para desenhar os blocos
+
+    // Frames da explosão (o "vetor de sprites")
+    private TextureRegion[] explosaoFrames;
+
+    // Região do pixel branco, usada para desenhar o raio (esticado e rotacionado)
+    private TextureRegion pixelBrancoRegiao;
+
+    // Áudio (pode ser null se o arquivo não existir)
+    private Music musicaFundo;
+    private Sound somExplosao;
 
     // Desenho
     private FitViewport viewport;
@@ -102,6 +163,8 @@ public class GameScreen implements Screen {
     // Objetos do jogo
     private Sprite fogueteSprite;
     private Array<MeteoroObjeto> meteoros;
+    private Array<Explosao> explosoes;
+    private Array<Raio> raios;
 
     // Estado do jogo
     private Estado estado = Estado.JOGANDO;
@@ -128,7 +191,14 @@ public class GameScreen implements Screen {
         backgroundTexture = new Texture("background.png");
         fogueteTexture = new Texture("foguete.png");
         meteoroTexture = new Texture("meteoro.png");
+        explosaoTexture = new Texture("explosao.png");
         pixelBranco = criarPixelBranco();
+
+        explosaoFrames = cortarFramesDaExplosao();
+        pixelBrancoRegiao = new TextureRegion(pixelBranco);
+
+        musicaFundo = carregarMusica(ARQUIVO_MUSICA);
+        somExplosao = carregarSom(ARQUIVO_SOM_EXPLOSAO);
 
         viewport = new FitViewport(LARGURA_MUNDO, ALTURA_MUNDO);
 
@@ -138,6 +208,8 @@ public class GameScreen implements Screen {
         fogueteSprite.setPosition((LARGURA_MUNDO - FOGUETE_LARGURA) / 2f, 0);
 
         meteoros = new Array<MeteoroObjeto>();
+        explosoes = new Array<Explosao>();
+        raios = new Array<Raio>();
     }
 
     @Override
@@ -145,6 +217,7 @@ public class GameScreen implements Screen {
         font.getData().setScale(FONTE_ESCALA);
         font.setColor(Color.WHITE);
         configurarInput();
+        tocarMusica();
     }
 
     @Override
@@ -167,7 +240,9 @@ public class GameScreen implements Screen {
     public void resume() { }
 
     @Override
-    public void hide() { }
+    public void hide() {
+        if (musicaFundo != null) musicaFundo.stop();
+    }
 
     @Override
     public void dispose() {
@@ -175,7 +250,10 @@ public class GameScreen implements Screen {
         backgroundTexture.dispose();
         fogueteTexture.dispose();
         meteoroTexture.dispose();
+        explosaoTexture.dispose();
         pixelBranco.dispose();
+        if (musicaFundo != null) musicaFundo.dispose();
+        if (somExplosao != null) somExplosao.dispose();
     }
 
     // ------------------------------------------------------------------
@@ -190,6 +268,43 @@ public class GameScreen implements Screen {
         Texture textura = new Texture(pixmap);
         pixmap.dispose();
         return textura;
+    }
+
+    /** Carrega a música de fundo; devolve null (sem travar o jogo) se o arquivo não existir. */
+    private Music carregarMusica(String arquivo) {
+        if (!Gdx.files.internal(arquivo).exists()) {
+            Gdx.app.log("GameScreen", "Música não encontrada: " + arquivo + " (jogo seguirá sem música)");
+            return null;
+        }
+        Music musica = Gdx.audio.newMusic(Gdx.files.internal(arquivo));
+        musica.setLooping(true);
+        musica.setVolume(VOLUME_MUSICA);
+        return musica;
+    }
+
+    /** Carrega um efeito sonoro; devolve null (sem travar o jogo) se o arquivo não existir. */
+    private Sound carregarSom(String arquivo) {
+        if (!Gdx.files.internal(arquivo).exists()) {
+            Gdx.app.log("GameScreen", "Som não encontrado: " + arquivo + " (jogo seguirá sem esse som)");
+            return null;
+        }
+        return Gdx.audio.newSound(Gdx.files.internal(arquivo));
+    }
+
+    private void tocarMusica() {
+        if (musicaFundo != null && !musicaFundo.isPlaying()) musicaFundo.play();
+    }
+
+    /** Recorta explosao.png (frames lado a lado) em um vetor de TextureRegion. */
+    private TextureRegion[] cortarFramesDaExplosao() {
+        int larguraFrame = explosaoTexture.getWidth() / EXPLOSAO_FRAMES;
+        int alturaFrame = explosaoTexture.getHeight();
+
+        TextureRegion[] frames = new TextureRegion[EXPLOSAO_FRAMES];
+        for (int i = 0; i < EXPLOSAO_FRAMES; i++) {
+            frames[i] = new TextureRegion(explosaoTexture, i * larguraFrame, 0, larguraFrame, alturaFrame);
+        }
+        return frames;
     }
 
     private void configurarInput() {
@@ -290,7 +405,9 @@ public class GameScreen implements Screen {
         int destruidos = 0;
         // De trás pra frente, para remover itens sem pular nenhum
         for (int i = meteoros.size - 1; i >= 0; i--) {
-            if (meteoros.get(i).respostaCorreta == resposta) {
+            MeteoroObjeto meteoro = meteoros.get(i);
+            if (meteoro.respostaCorreta == resposta) {
+                criarExplosao(meteoro.sprite);   // explode no lugar onde o meteoro estava
                 meteoros.removeIndex(i);
                 destruidos++;
             }
@@ -307,10 +424,12 @@ public class GameScreen implements Screen {
         opcaoSelecionada = 0;
         avisoSalvamento = "";
         entradaUsuario.setLength(0);   // evita enviar uma resposta pela metade ao retomar
+        if (musicaFundo != null) musicaFundo.pause();
     }
 
     private void retomar() {
         estado = Estado.JOGANDO;
+        tocarMusica();
     }
 
     private void fimDeJogo() {
@@ -318,6 +437,7 @@ public class GameScreen implements Screen {
         estado = Estado.GAME_OVER;
         opcaoSelecionada = 0;
         entradaUsuario.setLength(0);
+        if (musicaFundo != null) musicaFundo.stop();
         salvarPontuacao();
     }
 
@@ -325,10 +445,13 @@ public class GameScreen implements Screen {
         vida = VIDA_INICIAL;
         pontos = 0;
         meteoros.clear();
+        explosoes.clear();
+        raios.clear();
         meteoroTimer = 0;
         entradaUsuario.setLength(0);
         avisoSalvamento = "";
         estado = Estado.JOGANDO;
+        tocarMusica();
     }
 
     /** Guarda a pontuação no banco (vira recorde se for maior que a já salva). */
@@ -388,6 +511,8 @@ public class GameScreen implements Screen {
 
     private void atualizar(float delta) {
         moverMeteoros(delta);
+        atualizarRaios(delta);
+        atualizarExplosoes(delta);
 
         if (vida <= 0) {
             fimDeJogo();
@@ -407,6 +532,44 @@ public class GameScreen implements Screen {
             if (sprite.getY() < -sprite.getHeight()) {
                 meteoros.removeIndex(i);
                 vida -= 1;
+            }
+        }
+    }
+
+    /** Dispara um raio do foguete até o meteoro destruído e agenda a explosão para quando ele chegar. */
+    private void criarExplosao(Sprite meteoro) {
+        float centroX = meteoro.getX() + meteoro.getWidth() / 2f;
+        float centroY = meteoro.getY() + meteoro.getHeight() / 2f;
+
+        raios.add(new Raio(LARGURA_MUNDO / 2f, RAIO_ORIGEM_Y, centroX, centroY));
+        explosoes.add(new Explosao(centroX, centroY, EXPLOSAO_ATRASO));
+    }
+
+    /** Avança o tempo de cada raio e remove os que já sumiram. */
+    private void atualizarRaios(float delta) {
+        for (int i = raios.size - 1; i >= 0; i--) {
+            Raio raio = raios.get(i);
+            raio.tempo += delta;
+            if (raio.tempo >= RAIO_DURACAO) {
+                raios.removeIndex(i);
+            }
+        }
+    }
+
+    /** Avança o tempo de cada explosão, toca o som quando ela começa e remove as que terminaram. */
+    private void atualizarExplosoes(float delta) {
+        float duracaoTotal = EXPLOSAO_FRAMES * EXPLOSAO_DURACAO_FRAME;
+        for (int i = explosoes.size - 1; i >= 0; i--) {
+            Explosao explosao = explosoes.get(i);
+            explosao.tempo += delta;
+
+            if (explosao.tempo >= 0 && !explosao.tocouSom) {
+                explosao.tocouSom = true;
+                if (somExplosao != null) somExplosao.play(VOLUME_EXPLOSAO);
+            }
+
+            if (explosao.tempo >= duracaoTotal) {
+                explosoes.removeIndex(i);
             }
         }
     }
@@ -488,6 +651,9 @@ public class GameScreen implements Screen {
             desenharMeteoro(meteoro);
         }
 
+        desenharRaios();
+        desenharExplosoes();
+
         desenharEntradaDoUsuario();
 
         if (estado != Estado.JOGANDO) {
@@ -495,6 +661,54 @@ public class GameScreen implements Screen {
         }
 
         spriteBatch.end();
+    }
+
+    /** Desenha cada raio: um brilho colorido por baixo e uma linha branca fina por cima. */
+    private void desenharRaios() {
+        for (Raio raio : raios) {
+            float progresso = Math.min(1f, raio.tempo / RAIO_VIAGEM);
+            float alpha = (raio.tempo < RAIO_VIAGEM)
+                ? 1f
+                : 1f - (raio.tempo - RAIO_VIAGEM) / (RAIO_DURACAO - RAIO_VIAGEM);
+            alpha = MathUtils.clamp(alpha, 0f, 1f);
+
+            float dx = raio.destinoX - raio.origemX;
+            float dy = raio.destinoY - raio.origemY;
+            float comprimento = (float) Math.sqrt(dx * dx + dy * dy) * progresso;
+            float angulo = MathUtils.atan2(dy, dx) * MathUtils.radiansToDegrees;
+
+            desenharFeixe(raio.origemX, raio.origemY, comprimento, angulo,
+                RAIO_ESPESSURA_BRILHO, 0.2f, 0.8f, 1f, alpha * 0.5f);
+            desenharFeixe(raio.origemX, raio.origemY, comprimento, angulo,
+                RAIO_ESPESSURA_NUCLEO, 1f, 1f, 1f, alpha);
+        }
+    }
+
+    /** Retângulo fino que começa em (x, y), tem o comprimento dado e está girado em 'angulo' graus. */
+    private void desenharFeixe(float x, float y, float comprimento, float angulo,
+                               float espessura, float r, float g, float b, float a) {
+        spriteBatch.setColor(r, g, b, a);
+        spriteBatch.draw(pixelBrancoRegiao,
+            x, y - espessura / 2f,         // posição (canto inferior esquerdo, antes de girar)
+            0f, espessura / 2f,            // ponto de rotação: a origem do raio
+            comprimento, espessura,        // tamanho
+            1f, 1f, angulo);
+        spriteBatch.setColor(Color.WHITE);
+    }
+
+    /** Desenha o frame atual de cada explosão em andamento. */
+    private void desenharExplosoes() {
+        for (Explosao explosao : explosoes) {
+            if (explosao.tempo < 0) continue;   // ainda esperando o raio chegar
+
+            int frame = (int) (explosao.tempo / EXPLOSAO_DURACAO_FRAME);
+            if (frame >= EXPLOSAO_FRAMES) frame = EXPLOSAO_FRAMES - 1;
+
+            spriteBatch.draw(explosaoFrames[frame],
+                explosao.centroX - EXPLOSAO_TAMANHO / 2f,
+                explosao.centroY - EXPLOSAO_TAMANHO / 2f,
+                EXPLOSAO_TAMANHO, EXPLOSAO_TAMANHO);
+        }
     }
 
     /** Desenha o meteoro e, no centro dele, um bloco escuro com a equação. */
