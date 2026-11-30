@@ -1,22 +1,16 @@
 package com.badlogic.drop.service;
 
+import com.badlogic.drop.banco.CriadorTabelas;
 import com.badlogic.drop.usuario.Usuario;
+import com.badlogic.drop.usuario.UsuarioDAO;
 
-import java.util.ArrayList;
 import java.util.List;
 
 public class RankingService {
 
-    /**
-     * Retorna os melhores jogadores (até 20).
-     * TODO (banco): substituir por uma consulta ordenada por pontos (desc) com limite de 20.
-     */
+    /** Os 20 melhores jogadores. Lança BancoException se o banco estiver fora do ar. */
     public static List<Usuario> buscarTop20() {
-        List<Usuario> lista = new ArrayList<>();
-
-        // Para testar a tela de ranking antes do banco, descomente:
-        // for (int i = 1; i <= 25; i++) lista.add(new Usuario("jogador" + i, i * 10));
-
-        return lista;
+        CriadorTabelas.garantirTabelas();
+        return new UsuarioDAO().listarTop(20);
     }
 }

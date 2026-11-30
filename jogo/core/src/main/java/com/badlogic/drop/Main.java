@@ -6,6 +6,7 @@ import com.badlogic.drop.screen.MenuScreen;
 import com.badlogic.drop.screen.RankScreen;
 import com.badlogic.drop.screen.TipoTela;
 import com.badlogic.drop.usuario.Usuario;
+import com.badlogic.drop.usuario.UsuarioDAO;
 import com.badlogic.gdx.Game;
 import com.badlogic.gdx.Screen;
 import com.badlogic.gdx.graphics.Texture;
@@ -16,6 +17,9 @@ public class Main extends Game {
 
     public SpriteBatch batch;
     public BitmapFont font;
+
+    /** Acesso ao banco para os usuários. */
+    public final UsuarioDAO usuarioDAO = new UsuarioDAO();
 
     /** Usuário logado no momento (null enquanto ninguém estiver logado). */
     public Usuario usuarioAtual;
@@ -30,7 +34,7 @@ public class Main extends Game {
         font.getRegion().getTexture().setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
         font.setUseIntegerPositions(false);
 
-        trocarTela(TipoTela.LOGIN);   // o jogo começa na tela de login
+        trocarTela(TipoTela.LOGIN);
     }
 
     /** As telas chamam isto para PEDIR a troca de tela. */

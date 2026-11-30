@@ -1,14 +1,17 @@
 package com.badlogic.drop.screen;
 
 import com.badlogic.drop.Main;
+import com.badlogic.drop.banco.BancoException;
+import com.badlogic.drop.banco.CriadorTabelas;
 import com.badlogic.drop.usuario.Usuario;
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.InputAdapter;
 import com.badlogic.gdx.InputProcessor;
 import com.badlogic.gdx.graphics.Color;
 
 public class LoginScreen extends TelaBase {
 
-    private static final int TAMANHO_MAXIMO = 15;
+    private static final int TAMANHO_MAXIMO = 15;   // igual ao VARCHAR(15) do schema.sql
 
     private final StringBuilder nome = new StringBuilder();
     private String mensagemErro = "";
@@ -49,12 +52,23 @@ public class LoginScreen extends TelaBase {
             return;
         }
 
-        // TODO (banco): buscar o usuário pelo username.
-        //  - se existir: usar o Usuario com os pontos salvos;
-        //  - se não existir: criar com 0 pontos e salvar.
-        game.usuarioAtual = new Usuario(username, 0);
+        try {
+            CriadorTabelas.garantirTabelas();
 
-        game.irPara(TipoTela.MENU);
+            // Busca no banco; se não existir, cria com 0 pontos
+            Usuario usuario = game.usuarioDAO.buscarPorNome(username);
+            if (usuario == null) {
+                usuario = new Usuario(username, 0);
+                game.usuarioDAO.inserir(usuario);
+            }
+
+            game.usuarioAtual = usuario;
+            game.irPara(TipoTela.MENU);
+
+        } catch (BancoException e) {
+            Gdx.app.error("LoginScreen", "Falha ao acessar o banco", e);
+            mensagemErro = "Banco de dados indisponível.\nVerifique se o Docker está rodando.";
+        }
     }
 
     @Override
@@ -76,7 +90,7 @@ public class LoginScreen extends TelaBase {
         desenharTexto(nome + cursor, caixaX + 0.6f, caixaCentroY, 0f, 0.1f, Color.WHITE);
 
         if (!mensagemErro.isEmpty()) {
-            desenharTexto(mensagemErro, LARGURA_MUNDO / 2f, 4.8f, 0.5f, FONTE_ESCALA, Color.RED);
+            desenharTexto(mensagemErro, LARGURA_MUNDO / 2f, 4.3f, 0.5f, FONTE_ESCALA, Color.RED);
         }
     }
 }

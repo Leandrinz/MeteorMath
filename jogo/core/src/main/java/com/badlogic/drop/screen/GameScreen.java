@@ -1,7 +1,9 @@
 package com.badlogic.drop.screen;
 
 import com.badlogic.drop.Main;
+import com.badlogic.drop.banco.BancoException;
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.Input;
 import com.badlogic.gdx.InputAdapter;
 import com.badlogic.gdx.Screen;
 import com.badlogic.gdx.graphics.Color;
@@ -13,6 +15,7 @@ import com.badlogic.gdx.graphics.g2d.Sprite;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Rectangle;
+import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.viewport.FitViewport;
 
@@ -37,13 +40,27 @@ public class GameScreen implements Screen {
     private static final float METEORO_ESPACO_MINIMO = 0.5f; // folga mínima entre meteoros
     private static final int TENTATIVAS_POSICAO = 10;        // tentativas de achar um lugar livre
 
+    // Regras
+    private static final int VIDA_INICIAL = 3;
+    private static final int PONTOS_POR_ACERTO = 10;         // pontos por meteoro destruído
+
     // Texto
     private static final float FONTE_ESCALA = 0.08f;
     private static final float BLOCO_PADDING = 0.25f;        // espaço entre o texto e a borda do bloco
     private static final Color BLOCO_COR = new Color(0f, 0f, 0f, 0.75f);
 
+    // Telas de pause / game over
+    private static final Color OVERLAY_COR = new Color(0f, 0f, 0f, 0.6f);
+    private static final Color SELECAO_COR = new Color(0.2f, 0.35f, 0.8f, 0.85f);
+    private static final float OPCAO_LARGURA = 10f;
+    private static final float OPCAO_ALTURA = 1.4f;
+    private static final float OPCAO_ESPACO = 1.8f;
+    private static final float OPCAO_PRIMEIRA_Y = 6.2f;      // centro vertical da primeira opção
+    private static final String[] OPCOES_PAUSA = { "Voltar ao jogo", "Voltar ao menu" };
+    private static final String[] OPCOES_GAME_OVER = { "Jogar novamente", "Voltar ao menu" };
+
     // ------------------------------------------------------------------
-    // CLASSE AUXILIAR
+    // CLASSES AUXILIARES
     // ------------------------------------------------------------------
 
     /** Um meteoro com a sua equação e a resposta correta. */
@@ -58,6 +75,8 @@ public class GameScreen implements Screen {
             this.respostaCorreta = respostaCorreta;
         }
     }
+
+    private enum Estado { JOGANDO, PAUSADO, GAME_OVER }
 
     // ------------------------------------------------------------------
     // ATRIBUTOS
@@ -78,21 +97,24 @@ public class GameScreen implements Screen {
     // Desenho
     private FitViewport viewport;
     private final GlyphLayout layout = new GlyphLayout(); // mede o tamanho do texto
+    private final Vector2 ponteiro = new Vector2();
 
     // Objetos do jogo
     private Sprite fogueteSprite;
     private Array<MeteoroObjeto> meteoros;
 
     // Estado do jogo
+    private Estado estado = Estado.JOGANDO;
+    private int opcaoSelecionada = 0;
     private float meteoroTimer;
     private final StringBuilder entradaUsuario = new StringBuilder();
+    private int vida = VIDA_INICIAL;
+    private int pontos = 0;
+    private String avisoSalvamento = "";
 
     // Retângulos reutilizados (evita criar objetos novos a cada frame)
     private final Rectangle retanguloNovo = new Rectangle();
     private final Rectangle retanguloExistente = new Rectangle();
-
-    // Vida
-    private int vida = 3;
 
     // ------------------------------------------------------------------
     // CICLO DE VIDA
@@ -120,7 +142,6 @@ public class GameScreen implements Screen {
 
     @Override
     public void show() {
-        // Chamado quando esta tela vira a ativa
         font.getData().setScale(FONTE_ESCALA);
         font.setColor(Color.WHITE);
         configurarInput();
@@ -128,7 +149,9 @@ public class GameScreen implements Screen {
 
     @Override
     public void render(float delta) {
-        atualizar(delta);
+        if (estado == Estado.JOGANDO) {
+            atualizar(delta);
+        }
         desenhar();
     }
 
@@ -173,7 +196,32 @@ public class GameScreen implements Screen {
         Gdx.input.setInputProcessor(new InputAdapter() {
             @Override
             public boolean keyTyped(char caractere) {
-                tratarTecla(caractere);
+                if (estado == Estado.JOGANDO) {
+                    tratarTecla(caractere);
+                }
+                return true;
+            }
+
+            @Override
+            public boolean keyDown(int keycode) {
+                tratarTeclaDeControle(keycode);
+                return true;
+            }
+
+            @Override
+            public boolean mouseMoved(int screenX, int screenY) {
+                int indice = opcaoEm(screenX, screenY);
+                if (indice >= 0) opcaoSelecionada = indice;
+                return true;
+            }
+
+            @Override
+            public boolean touchDown(int screenX, int screenY, int pointer, int button) {
+                int indice = opcaoEm(screenX, screenY);
+                if (button == Input.Buttons.LEFT && indice >= 0) {
+                    opcaoSelecionada = indice;
+                    confirmarOpcao();
+                }
                 return true;
             }
         });
@@ -193,19 +241,43 @@ public class GameScreen implements Screen {
         }
     }
 
+    /** Teclas de controle: ESC (pause) e navegação nas telas de pause / game over. */
+    private void tratarTeclaDeControle(int keycode) {
+        if (keycode == Input.Keys.ESCAPE) {
+            if (estado == Estado.JOGANDO) {
+                pausar();
+            } else if (estado == Estado.PAUSADO) {
+                retomar();
+            }
+            return;
+        }
+
+        if (estado == Estado.JOGANDO) return;
+
+        int total = opcoesAtuais().length;
+        if (keycode == Input.Keys.UP || keycode == Input.Keys.W) {
+            opcaoSelecionada = (opcaoSelecionada - 1 + total) % total;
+        } else if (keycode == Input.Keys.DOWN || keycode == Input.Keys.S) {
+            opcaoSelecionada = (opcaoSelecionada + 1) % total;
+        } else if (keycode == Input.Keys.ENTER || keycode == Input.Keys.NUMPAD_ENTER) {
+            confirmarOpcao();
+        }
+    }
+
     private void apagarUltimoDigito() {
         if (entradaUsuario.length() > 0) {
             entradaUsuario.deleteCharAt(entradaUsuario.length() - 1);
         }
     }
 
-    /** Chamado ao apertar Enter: destrói o meteoro cuja resposta bate com a digitada. */
+    /** Chamado ao apertar Enter: destrói os meteoros cuja resposta bate com a digitada. */
     private void confirmarResposta() {
         if (entradaUsuario.length() == 0) return;
 
         try {
             int respostaDigitada = Integer.parseInt(entradaUsuario.toString().trim());
-            destruirMeteoroComResposta(respostaDigitada);
+            int destruidos = destruirMeteoroComResposta(respostaDigitada);
+            pontos += destruidos * PONTOS_POR_ACERTO;
         } catch (NumberFormatException e) {
             // Entrada inválida: ignora
         }
@@ -213,12 +285,101 @@ public class GameScreen implements Screen {
         entradaUsuario.setLength(0);
     }
 
-    private void destruirMeteoroComResposta(int resposta) {
-        for (int i = 0; i < meteoros.size; i++) {
+    /** @return quantos meteoros foram destruídos */
+    private int destruirMeteoroComResposta(int resposta) {
+        int destruidos = 0;
+        // De trás pra frente, para remover itens sem pular nenhum
+        for (int i = meteoros.size - 1; i >= 0; i--) {
             if (meteoros.get(i).respostaCorreta == resposta) {
                 meteoros.removeIndex(i);
+                destruidos++;
             }
         }
+        return destruidos;
+    }
+
+    // ------------------------------------------------------------------
+    // ESTADOS: PAUSE, GAME OVER, REINICIAR
+    // ------------------------------------------------------------------
+
+    private void pausar() {
+        estado = Estado.PAUSADO;
+        opcaoSelecionada = 0;
+        avisoSalvamento = "";
+        entradaUsuario.setLength(0);   // evita enviar uma resposta pela metade ao retomar
+    }
+
+    private void retomar() {
+        estado = Estado.JOGANDO;
+    }
+
+    private void fimDeJogo() {
+        vida = 0;
+        estado = Estado.GAME_OVER;
+        opcaoSelecionada = 0;
+        entradaUsuario.setLength(0);
+        salvarPontuacao();
+    }
+
+    private void reiniciar() {
+        vida = VIDA_INICIAL;
+        pontos = 0;
+        meteoros.clear();
+        meteoroTimer = 0;
+        entradaUsuario.setLength(0);
+        avisoSalvamento = "";
+        estado = Estado.JOGANDO;
+    }
+
+    /** Guarda a pontuação no banco (vira recorde se for maior que a já salva). */
+    private void salvarPontuacao() {
+        avisoSalvamento = "";
+        if (game.usuarioAtual == null) return;
+
+        try {
+            game.usuarioDAO.salvarPontuacaoSeMaior(game.usuarioAtual, pontos);
+        } catch (BancoException e) {
+            Gdx.app.error("GameScreen", "Falha ao salvar a pontuação", e);
+            avisoSalvamento = "Não foi possível salvar a pontuação.";
+        }
+    }
+
+    private String[] opcoesAtuais() {
+        return (estado == Estado.GAME_OVER) ? OPCOES_GAME_OVER : OPCOES_PAUSA;
+    }
+
+    private void confirmarOpcao() {
+        if (estado == Estado.PAUSADO) {
+            if (opcaoSelecionada == 0) {
+                retomar();
+            } else {
+                salvarPontuacao();               // salva o score do momento do pause
+                game.irPara(TipoTela.MENU);
+            }
+        } else if (estado == Estado.GAME_OVER) {
+            if (opcaoSelecionada == 0) {
+                reiniciar();
+            } else {
+                game.irPara(TipoTela.MENU);      // já foi salvo ao morrer
+            }
+        }
+    }
+
+    private float opcaoCentroY(int indice) {
+        return OPCAO_PRIMEIRA_Y - indice * OPCAO_ESPACO;
+    }
+
+    /** Devolve o índice da opção sob o mouse, ou -1 (só vale nas telas de pause / game over). */
+    private int opcaoEm(int screenX, int screenY) {
+        if (estado == Estado.JOGANDO) return -1;
+
+        viewport.unproject(ponteiro.set(screenX, screenY));
+        for (int i = 0; i < opcoesAtuais().length; i++) {
+            boolean dentroX = Math.abs(ponteiro.x - LARGURA_MUNDO / 2f) <= OPCAO_LARGURA / 2f;
+            boolean dentroY = Math.abs(ponteiro.y - opcaoCentroY(i)) <= OPCAO_ALTURA / 2f;
+            if (dentroX && dentroY) return i;
+        }
+        return -1;
     }
 
     // ------------------------------------------------------------------
@@ -227,6 +388,12 @@ public class GameScreen implements Screen {
 
     private void atualizar(float delta) {
         moverMeteoros(delta);
+
+        if (vida <= 0) {
+            fimDeJogo();
+            return;
+        }
+
         atualizarSpawnDeMeteoros(delta);
     }
 
@@ -236,13 +403,10 @@ public class GameScreen implements Screen {
             Sprite sprite = meteoros.get(i).sprite;
             sprite.translateY(-METEORO_VELOCIDADE * delta);
 
-            // Saiu da tela por baixo (futuramente: dar dano ao foguete)
+            // Saiu da tela por baixo: perde uma vida
             if (sprite.getY() < -sprite.getHeight()) {
                 meteoros.removeIndex(i);
                 vida -= 1;
-            }
-            if (vida <= 0) {
-                Gdx.app.exit();
             }
         }
     }
@@ -317,13 +481,18 @@ public class GameScreen implements Screen {
         spriteBatch.draw(backgroundTexture, 0, 0, LARGURA_MUNDO, ALTURA_MUNDO);
         fogueteSprite.draw(spriteBatch);
 
-        desenharContadorDeVida(vida);
+        desenharPainelNoCanto("Vida: " + vida, false);
+        desenharPainelNoCanto("Pontos: " + pontos, true);
 
         for (MeteoroObjeto meteoro : meteoros) {
             desenharMeteoro(meteoro);
         }
 
         desenharEntradaDoUsuario();
+
+        if (estado != Estado.JOGANDO) {
+            desenharTelaSobreposta();
+        }
 
         spriteBatch.end();
     }
@@ -357,10 +526,7 @@ public class GameScreen implements Screen {
         float blocoX = centroX - blocoLargura / 2f;
         float blocoY = centroY - blocoAltura / 2f;
 
-        // Bloco de fundo
-        spriteBatch.setColor(BLOCO_COR);
-        spriteBatch.draw(pixelBranco, blocoX, blocoY, blocoLargura, blocoAltura);
-        spriteBatch.setColor(Color.WHITE); // volta ao normal para não tingir os próximos desenhos
+        desenharBloco(blocoX, blocoY, blocoLargura, blocoAltura, BLOCO_COR);
 
         // Texto (o BitmapFont desenha a partir do topo do texto)
         float textoX = centroX - layout.width / 2f;
@@ -368,20 +534,67 @@ public class GameScreen implements Screen {
         font.draw(spriteBatch, layout, textoX, textoY);
     }
 
-    private void desenharContadorDeVida(int vida) {
-        layout.setText(font, "Vida: " + String.valueOf(vida));
+    /** Painel no topo da tela: esquerda (vida) ou direita (pontos). */
+    private void desenharPainelNoCanto(String texto, boolean aDireita) {
+        layout.setText(font, texto);
 
-        float blocoLargura = layout.width + BLOCO_PADDING * 2;
-        float blocoAltura = layout.height + BLOCO_PADDING * 2;
-        float blocoX = 0;
-        float blocoY = 14;
+        float largura = layout.width + BLOCO_PADDING * 2;
+        float altura = layout.height + BLOCO_PADDING * 2;
+        float x = aDireita ? LARGURA_MUNDO - largura : 0f;
+        float y = ALTURA_MUNDO - altura;
 
-        spriteBatch.setColor(BLOCO_COR);
-        spriteBatch.draw(pixelBranco, blocoX, blocoY, blocoLargura, blocoAltura);
-        spriteBatch.setColor(Color.WHITE);
+        desenharBloco(x, y, largura, altura, BLOCO_COR);
+        font.draw(spriteBatch, layout, x + BLOCO_PADDING, y + altura - BLOCO_PADDING);
+    }
 
-        float textoX = 0;
-        float textoY = 15;
-        font.draw(spriteBatch, layout, textoX, textoY);
+    /** Pause e Game Over: escurece o jogo e mostra título, pontuação e opções. */
+    private void desenharTelaSobreposta() {
+        boolean gameOver = (estado == Estado.GAME_OVER);
+
+        desenharBloco(0, 0, LARGURA_MUNDO, ALTURA_MUNDO, OVERLAY_COR);
+
+        desenharTextoCentralizado(gameOver ? "GAME OVER" : "PAUSADO",
+            LARGURA_MUNDO / 2f, 12f, 0.16f, gameOver ? Color.RED : Color.YELLOW);
+        desenharTextoCentralizado("Pontos: " + pontos, LARGURA_MUNDO / 2f, 10.3f, 0.1f, Color.WHITE);
+
+        if (game.usuarioAtual != null) {
+            desenharTextoCentralizado("Recorde: " + game.usuarioAtual.getPontos(),
+                LARGURA_MUNDO / 2f, 9.2f, FONTE_ESCALA, Color.LIGHT_GRAY);
+        }
+
+        if (!avisoSalvamento.isEmpty()) {
+            desenharTextoCentralizado(avisoSalvamento, LARGURA_MUNDO / 2f, 8.1f, FONTE_ESCALA, Color.RED);
+        }
+
+        String[] opcoes = opcoesAtuais();
+        for (int i = 0; i < opcoes.length; i++) {
+            float cy = opcaoCentroY(i);
+            Color corBloco = (i == opcaoSelecionada) ? SELECAO_COR : BLOCO_COR;
+            desenharBloco((LARGURA_MUNDO - OPCAO_LARGURA) / 2f, cy - OPCAO_ALTURA / 2f,
+                OPCAO_LARGURA, OPCAO_ALTURA, corBloco);
+            desenharTextoCentralizado(opcoes[i], LARGURA_MUNDO / 2f, cy, FONTE_ESCALA, Color.WHITE);
+        }
+
+        String dica = gameOver
+            ? "Setas CIMA/BAIXO e ENTER (ou use o mouse)"
+            : "ESC - voltar ao jogo";
+        desenharTextoCentralizado(dica, LARGURA_MUNDO / 2f, 1.5f, FONTE_ESCALA, Color.LIGHT_GRAY);
+    }
+
+    private void desenharBloco(float x, float y, float largura, float altura, Color cor) {
+        spriteBatch.setColor(cor);
+        spriteBatch.draw(pixelBranco, x, y, largura, altura);
+        spriteBatch.setColor(Color.WHITE); // volta ao normal para não tingir os próximos desenhos
+    }
+
+    /** Texto centralizado em (centroX, centroY), com escala e cor próprias. */
+    private void desenharTextoCentralizado(String texto, float centroX, float centroY, float escala, Color cor) {
+        font.getData().setScale(escala);
+        font.setColor(cor);
+        layout.setText(font, texto);
+        font.draw(spriteBatch, layout, centroX - layout.width / 2f, centroY + layout.height / 2f);
+
+        font.getData().setScale(FONTE_ESCALA);
+        font.setColor(Color.WHITE);
     }
 }

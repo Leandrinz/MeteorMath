@@ -7,6 +7,8 @@ import com.badlogic.gdx.Input;
 import com.badlogic.gdx.InputAdapter;
 import com.badlogic.gdx.InputProcessor;
 import com.badlogic.gdx.graphics.Color;
+import com.badlogic.drop.banco.BancoException;
+import com.badlogic.gdx.Gdx;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -30,11 +32,19 @@ public class RankScreen extends TelaBase {
 
     private final List<Usuario> ranking;
     private int primeiraLinha = 0;   // índice do primeiro jogador visível (scroll)
+    private String mensagemErro = "";
 
     public RankScreen(Main game) {
         super(game);
 
-        List<Usuario> lista = new ArrayList<>(RankingService.buscarTop20());
+        List<Usuario> lista = new ArrayList<>();
+        try {
+            lista.addAll(RankingService.buscarTop20());
+        } catch (BancoException e) {
+            Gdx.app.error("RankScreen", "Falha ao carregar o ranking", e);
+            mensagemErro = "Não foi possível carregar\no ranking.\nVerifique o banco de dados.";
+        }
+
         // Garante ordem do maior para o menor e o limite de 20
         lista.sort((a, b) -> Integer.compare(b.getPontos(), a.getPontos()));
         ranking = lista.size() > MAX_JOGADORES
@@ -110,10 +120,15 @@ public class RankScreen extends TelaBase {
     }
 
     private void desenharRankingVazio() {
-        float altura = 4f;
+        float altura = 6f;
         desenharBloco(PAINEL_X, 7f - altura / 2f, PAINEL_LARGURA, altura, BLOCO_COR);
-        desenharTexto("Nenhum jogador no ranking ainda.", LARGURA_MUNDO / 2f, 7.6f, 0.5f, FONTE_ESCALA, Color.WHITE);
-        desenharTexto("Jogue uma partida para aparecer aqui!", LARGURA_MUNDO / 2f, 6.4f, 0.5f, FONTE_ESCALA, Color.LIGHT_GRAY);
+
+        if (!mensagemErro.isEmpty()) {
+            desenharTexto(mensagemErro, LARGURA_MUNDO / 2f, 7f, 0.5f, FONTE_ESCALA, Color.RED);
+        } else {
+            desenharTexto("Nenhum jogador no\nranking ainda.\nJogue uma partida\npara aparecer aqui!",
+                LARGURA_MUNDO / 2f, 7f, 0.5f, FONTE_ESCALA, Color.WHITE);
+        }
     }
 
     private void desenharLista() {
