@@ -60,12 +60,12 @@ Exemplo de configuração:
 POSTGRES_DB=meteormath
 POSTGRES_USER=meteormath
 POSTGRES_PASSWORD=coloque_sua_senha
-POSTGRES_PORT=5436
+POSTGRES_PORT=5433
 ```
 
 **Atenção:** O arquivo `.env` contém credenciais locais e não deve ser enviado ao repositório.
 
-### Resumo da inicialização
+### Resumo
 
 A sequência para executar o projeto é:
 
