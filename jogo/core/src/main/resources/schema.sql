@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS usuario (
+    nome   VARCHAR(15) PRIMARY KEY,
+    pontos INTEGER     NOT NULL DEFAULT 0 CHECK (pontos >= 0)
+);
