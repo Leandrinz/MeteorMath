@@ -59,7 +59,7 @@ Exemplo de configuração:
 ```env
 POSTGRES_DB=meteormath
 POSTGRES_USER=meteormath
-POSTGRES_PASSWORD=coloque_sua_senha
+POSTGRES_PASSWORD=meteormath123
 POSTGRES_PORT=5433
 ```
 
